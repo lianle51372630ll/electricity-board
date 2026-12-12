@@ -606,8 +606,10 @@ let billM=billMonths.length?billMonths[billMonths.length-1]:'';   // 默认最�
 function billRec(s,m){                                            // 该站点该月有效账单
   const r=s.acct&&BILLS[String(s.acct)]&&BILLS[String(s.acct)][m];
   if(!r)return null; const u=+r.usage,c=+r.charge;
-  return (isFinite(u)&&isFinite(c)&&u>0)?{usage:u,charge:c}:null;
+  // 账单存在且电量/电费为有限非负数即为已出账；0/0 是国网合法零账单，不能当作「未出账」写缺失。
+  return (isFinite(u)&&isFinite(c)&&u>=0&&c>=0)?{usage:u,charge:c}:null;
 }
+const billPrice=b=>b&&b.usage>0?(b.charge/b.usage):null;             // 0 用电账单单价显示「暂无」
 function billAgg(m){let charge=0,usage=0,n=0;stations.forEach(s=>{const b=billRec(s,m);if(b){charge+=b.charge;usage+=b.usage;n++}});return {charge,usage,n,price:usage?charge/usage:null}}
 function prevMonthOf(m){const [y,mo]=m.split('-').map(Number),d=new Date(y,mo-2,1);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')}
 function billChg(s,m){const b=billRec(s,m),p=billRec(s,prevMonthOf(m));return (b&&p&&p.charge>0)?(b.charge-p.charge)/p.charge*100:null}
@@ -986,7 +988,7 @@ function syncFoot(){
         +np+' / '+stations.length+' 个户号有去年同期账单，其余多为 2026 年新立户，显示「—」。';
   }
   if(viewMode==='month'&&billOn){
-    extra='<br>月电费账单：取自国网结算月账单（data/monthly_bills.json）按户号关联，非逐日推算；账单月 '+billM+' 已出账 '+billAgg(billM).n+'/'+stations.length+' 户，合计仅统计已出账户号；未出账显示「未出账 / 暂无」，绝不写 0。'
+    extra='<br>月电费账单：取自国网结算月账单（data/monthly_bills.json）按户号关联，非逐日推算；账单月 '+billM+' 已出账 '+billAgg(billM).n+'/'+stations.length+' 户，合计仅统计已出账户号。<b>已出账含 0 用电/0 元账单；未出账仅指国网尚无账单记录</b>，绝不把缺失记录写成 0。'
       +'<br>加权综合单价＝电费合计÷电量合计（3 位小数），含账单中的基本电费、力调及基金附加等实际分摊，非单一峰谷时段电价；金额 2 位小数；户号完整显示 13 位（按用户要求，页面公网公开）。';
   }
   extra+='<br>户号取自国网账号绑定信息，点击表中户号可复制，便于与电费单对账。';
@@ -1073,7 +1075,7 @@ function billCards(){
   return row(m+' 全站电费合计',a.n?fmt(a.charge,2):'—',a.n?'元':'',`仅统计已出账 ${a.n} 户`,'国网结算月账单口径')
     +row('全站用电量',a.n?fmt(a.usage,0):'—',a.n?'kWh':'',`已出账 ${a.n}/${stations.length} 户`,'未出账户号显示「未出账」，不写 0')
     +row('加权综合单价',a.price==null?'—':a.price.toFixed(3),a.price==null?'':'元/kWh','电费合计 ÷ 电量合计（3 位小数）','已含基本电费/力调/基金附加分摊')
-    +row('已出账户号',String(a.n),'/ '+stations.length+' 户',a.n<stations.length?'其余 '+(stations.length-a.n)+' 户未出账':'全部户号已出账','国网仅保留已结算月份');
+    +row('已出账户号',String(a.n),'/ '+stations.length+' 户',a.n<stations.length?'其余 '+(stations.length-a.n)+' 户未出账':'全部户号已出账','含 0 用电/0 元账单；未出账=国网无记录');
 }
 function yoyCards(){
   const py=yoyPrevOf(yoyM);
@@ -1113,7 +1115,7 @@ function syncBillUI(){
   if(!billOn){document.getElementById('billHint').textContent='用电量：所选区间各自然月逐日累加，月均 = 合计 ÷ 有数据月份数。';return}
   seg.innerHTML=billMonths.map(m=>`<button data-bm="${m}" class="${m===billM?'on':''}" aria-pressed="${m===billM}" title="${m} 结算月账单">${+m.slice(5)}月</button>`).join('');
   const a=billAgg(billM);
-  document.getElementById('billHint').textContent=`账单月 ${billM} · 已出账 ${a.n}/${stations.length} 户 · 合计仅统计已出账户号`;
+  document.getElementById('billHint').textContent=`账单月 ${billM} · 已出账 ${a.n}/${stations.length} 户 · 已出账含 0 用电/0 元账单；未出账仅指国网尚无账单记录`;
 }
 function syncYoyUI(){
   const bar=document.getElementById('yoyBar'), isYoy=viewMode==='yoy';
@@ -1268,7 +1270,7 @@ function renderTable(){
     }
     if(isMonth&&billOn){
       const b=x.bb;
-      const price=b?(b.charge/b.usage):null;
+      const price=billPrice(b);
       const bhead=`${n}<td class="stname" title="${x.s.name}">${x.s.name}<span class="stgrp">${deptOf(x.s)}</span></td>`
         +(x.s.acct?`<td class="acct bill-acct" data-acct="${x.s.acct}" title="点击复制户号 ${x.s.acct}">${x.s.acct}</td>`:'<td class="acct na" title="未匹配到完整户号">—</td>');
       return `<tr data-n="${x.s.name}" tabindex="0" role="button" aria-label="查看 ${x.s.name} 月电费账单">${bhead}
@@ -1323,7 +1325,8 @@ function openModal(name){
   const billStat=recentM.length
     ?`<div class="mbill"><div class="mb-t">最近 ${recentM.length} 个已结算月账单 · 结算电量 / 电费 / 综合电价 / 较上月电费</div>`
       +recentM.map(m=>{const b=billRec(s,m),p=billRec(s,prevMonthOf(m)),chg=(b&&p&&p.charge>0)?(b.charge-p.charge)/p.charge*100:null;
-        return `<div class="mb-r"><span class="mb-m">${m}</span><span>${fmt(b.usage,0)} kWh</span><span>${fmt(b.charge,2)} 元</span><span>${(b.charge/b.usage).toFixed(3)} 元/kWh</span><span>${chgHtml(chg)}</span></div>`}).join('')+'</div>'
+        const pr=billPrice(b);
+        return `<div class="mb-r"><span class="mb-m">${m}</span><span>${fmt(b.usage,0)} kWh</span><span>${fmt(b.charge,2)} 元</span><span>${pr==null?'暂无':pr.toFixed(3)+' 元/kWh'}</span><span>${chgHtml(chg)}</span></div>`}).join('')+'</div>'
     :'<div class="mbill"><div class="mb-t">最近结算月账单</div><div class="mb-none">该户号暂无有效结算账单，显示「暂无 / 未出账」，不写 0。</div></div>';
   document.getElementById('mStats').innerHTML=`<div class="mstat"><div class="l">历史累计</div><div class="v">${fmt(total,0)}</div></div>
     <div class="mstat"><div class="l">日均用电</div><div class="v">${fmt(avg,1)}</div></div>
@@ -1571,9 +1574,9 @@ function xlSheets(){
       const A=billAgg(billM), pm=prevMonthOf(billM);
       const bh=['账单月','站点','户号','用电量 (kWh)','电费 (元)','综合单价 (元/kWh)','上月电费变化 (%)'];
       const bb=rows.map(x=>{const b=billRec(x.s,billM),bp=billRec(x.s,pm);const cg=(b&&bp&&bp.charge>0)?(b.charge-bp.charge)/bp.charge*100:null;
-        return [billM,x.s.name,x.s.acct||'',b?xN2(b.usage):null,b?xN2(b.charge):null,b?xN3(b.charge/b.usage):null,cg==null?null:xN1(cg)];});
+        return [billM,x.s.name,x.s.acct||'',b?xN2(b.usage):null,b?xN2(b.charge):null,billPrice(b)!=null?xN3(billPrice(b)):null,cg==null?null:xN1(cg)];});
       bb.push([`合计（已出账 ${A.n}/${stations.length} 户）`,'','',A.n?xT0(A.usage):null,A.n?xT2(A.charge):null,A.price!=null?xT3(A.price):null,null]);
-      bb.push([[`账单月 ${billM} 取自国网结算月账单，仅统计已出账 ${A.n} 户；未出账户号留空（不写 0）；综合单价=电费合计÷电量合计（3 位小数），金额 2 位小数；户号完整显示 13 位（按用户要求，页面公网公开），不含凭据。`,XL.NOTE]]);
+      bb.push([[`账单月 ${billM} 取自国网结算月账单，仅统计已出账 ${A.n} 户；已出账含 0 用电/0 元合法账单（显示 0 kWh / 0.00 元，单价「暂无」）；未出账仅指国网尚无账单记录（留空，不写 0）；综合单价=电费合计÷电量合计（3 位小数），金额 2 位小数；户号完整显示 13 位（按用户要求，页面公网公开），不含凭据。`,XL.NOTE]]);
       sheets.push({name:'月电费账单',widths:[12,22,20,16,14,18,17],freeze:2,headRow:1,tab:false,filterRows:rows.length,
         rows:[[['浠水润中水务 · 月电费账单 · '+billM,XL.TITLE]],bh.map(h=>[h,XL.HEAD]),...bb]});
     }
